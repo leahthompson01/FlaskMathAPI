@@ -107,7 +107,7 @@ def rootRoute():
 def serve_frontend(path=''):
     directory = app.config['FRONTEND_DIST']
     section, _, remainder = path.partition('/')
-    if not directory or section in {'joinquiz', 'users', 'socket.io'} or (
+    if not directory or section in {'joinquiz', 'lobby', 'users', 'socket.io'} or (
         section == 'quiz' and remainder
     ):
         abort(404)
@@ -140,7 +140,15 @@ def joinQuiz(lobbycode):
     roomData = mongo.db.Rooms.find_one({'roomId': lobbycode})
     if roomData is None:
         abort(404)
-    return {'topic': roomData['operation'], 'quiz': roomData['quiz']}
+    return roomData['quiz']
+
+
+@app.route("/lobby/<lobbyCode>")
+def lobby_metadata(lobbyCode):
+    room = mongo.db.Rooms.find_one({'roomId': lobbyCode}, {'roomId': 1, 'operation': 1})
+    if room is None:
+        abort(404)
+    return {'roomId': room['roomId'], 'topic': room['operation']}
 
 
 @app.route("/users/<lobbyCode>")

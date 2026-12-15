@@ -89,7 +89,7 @@ def test_quiz_returns_ten_correct_questions_as_json_strings(http, operation, sym
 
 def test_root_and_missing_resources(http, rooms):
     assert http.get('/').text == 'This API generates 10 questions for a Math quiz'
-    for route in ('/quiz/invalid', '/joinquiz/missing', '/users/missing'):
+    for route in ('/quiz/invalid', '/joinquiz/missing', '/lobby/missing', '/users/missing'):
         assert http.get(route).status_code == 404
 
 
@@ -105,7 +105,8 @@ def test_optional_frontend_serves_assets_and_client_routes(http, rooms, monkeypa
     assert http.get('/assets/app.js').text == 'console.log("MathApp")'
     assert len(http.get('/quiz/addition').json) == 10
     assert http.get('/socket.io/?EIO=4&transport=polling').text.startswith('0{')
-    for route in ('/assets/missing.js', '/quiz/fake', '/joinquiz/missing', '/users/missing'):
+    for route in ('/assets/missing.js', '/quiz/fake', '/joinquiz/missing', '/users/missing',
+                  '/lobby/missing', '/lobby/missing/extra'):
         assert http.get(route).status_code == 404
 
 
@@ -152,11 +153,11 @@ def test_multiplayer_calculus_grades_against_server_quiz(http, rooms, sockets):
     lobby = message['args'].split()[1]
     joined = http.get(f'/joinquiz/{lobby}')
     assert joined.status_code == 200
-    assert joined.json['topic'] == 'calculus'
-    quiz = joined.json['quiz']
+    assert http.get(f'/lobby/{lobby}').json == {'roomId': lobby, 'topic': 'calculus'}
+    quiz = joined.json
     correct = check_calculus_answers(quiz)
     host.emit('quiz_start', {'msg': lobby, 'quiz': [{'question': 'Fake', 'rightAnswer': 1}]})
-    assert http.get(f'/joinquiz/{lobby}').json == {'topic': 'calculus', 'quiz': quiz}
+    assert http.get(f'/joinquiz/{lobby}').json == quiz
     guest.emit('existing_room', {'username': 'guest', 'lobbyCode': lobby})
     host.get_received()
     guest.get_received()
@@ -192,13 +193,15 @@ def test_multiplayer_quiz_from_room_creation_to_results(http, rooms, sockets):
     assert username == 'host'
     assert re.fullmatch(r'[\da-f]{6}-[\da-f]{6}', lobby)
     assert rooms.find_one({'roomId': lobby})['operation'] == 'division'
+    assert http.get(f'/lobby/{lobby}').json == {'roomId': lobby, 'topic': 'division'}
+    assert http.get(f'/joinquiz/{lobby}').json == {}
     assert http.get(f'/users/{lobby}').json == [{'username': 'host', 'quizSubmitted': 'false'}]
 
     host.emit('quiz_start', {'msg': lobby, 'quiz': [{'question': ''}]})
     assert [event['name'] for event in host.get_received()] == ['blank_quiz']
     quiz = [json.loads(raw) for raw in http.get('/quiz/division').json]
     host.emit('quiz_start', {'msg': lobby, 'quiz': quiz})
-    assert http.get(f'/joinquiz/{lobby}').json == {'topic': 'division', 'quiz': quiz}
+    assert http.get(f'/joinquiz/{lobby}').json == quiz
 
     guest.emit('existing_room', {'username': 'guest', 'lobbyCode': lobby})
     for client in (host, guest):

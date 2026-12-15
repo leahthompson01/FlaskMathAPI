@@ -3,7 +3,7 @@ Flask and Socket.IO backend for [MathApp](https://github.com/leahthompson01/Math
 
 For multiplayer calculus, both players fetch the room's server-generated questions at `/joinquiz/<lobbyCode>` after the host receives the room code. For `submit_quiz`, send `lobbyCode`, `username`, and numeric `answers` (either a list in question order or an object keyed by zero-based index). The server ignores client-reported scores for calculus.
 
-`GET /joinquiz/<lobbyCode>` returns an object with `topic` (one of `addition`, `subtraction`, `multiplication`, `division`, or `calculus`) and `quiz` (the room's questions, or an empty object until an arithmetic host starts the quiz). An unknown lobby returns HTTP 404.
+`GET /joinquiz/<lobbyCode>` returns the room's questions directly, or an empty object until an arithmetic host starts the quiz. `GET /lobby/<lobbyCode>` returns `{"roomId": "<lobbyCode>", "topic": "<operation>"}`. Topics are `addition`, `subtraction`, `multiplication`, `division`, or `calculus`. Both endpoints return HTTP 404 for an unknown lobby.
 
 ## Run locally
 
