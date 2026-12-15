@@ -140,7 +140,7 @@ def joinQuiz(lobbycode):
     roomData = mongo.db.Rooms.find_one({'roomId': lobbycode})
     if roomData is None:
         abort(404)
-    return roomData['quiz']
+    return {'topic': roomData['operation'], 'quiz': roomData['quiz']}
 
 
 @app.route("/users/<lobbyCode>")

@@ -150,10 +150,13 @@ def test_multiplayer_calculus_grades_against_server_quiz(http, rooms, sockets):
     host.emit('create_room', {'username': 'host', 'operation': 'calculus'})
     message, = host.get_received()
     lobby = message['args'].split()[1]
-    quiz = http.get(f'/joinquiz/{lobby}').json
+    joined = http.get(f'/joinquiz/{lobby}')
+    assert joined.status_code == 200
+    assert joined.json['topic'] == 'calculus'
+    quiz = joined.json['quiz']
     correct = check_calculus_answers(quiz)
     host.emit('quiz_start', {'msg': lobby, 'quiz': [{'question': 'Fake', 'rightAnswer': 1}]})
-    assert http.get(f'/joinquiz/{lobby}').json == quiz
+    assert http.get(f'/joinquiz/{lobby}').json == {'topic': 'calculus', 'quiz': quiz}
     guest.emit('existing_room', {'username': 'guest', 'lobbyCode': lobby})
     host.get_received()
     guest.get_received()
@@ -195,7 +198,7 @@ def test_multiplayer_quiz_from_room_creation_to_results(http, rooms, sockets):
     assert [event['name'] for event in host.get_received()] == ['blank_quiz']
     quiz = [json.loads(raw) for raw in http.get('/quiz/division').json]
     host.emit('quiz_start', {'msg': lobby, 'quiz': quiz})
-    assert http.get(f'/joinquiz/{lobby}').json == quiz
+    assert http.get(f'/joinquiz/{lobby}').json == {'topic': 'division', 'quiz': quiz}
 
     guest.emit('existing_room', {'username': 'guest', 'lobbyCode': lobby})
     for client in (host, guest):
