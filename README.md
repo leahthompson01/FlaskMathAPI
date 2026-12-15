@@ -1,5 +1,7 @@
 # FlaskMathAPI
-Flask and Socket.IO backend for [MathApp](https://github.com/leahthompson01/MathApp). It generates ten-question arithmetic quizzes and stores multiplayer lobbies in MongoDB.
+Flask and Socket.IO backend for [MathApp](https://github.com/leahthompson01/MathApp). It generates ten-question arithmetic and calculus quizzes and stores multiplayer lobbies in MongoDB.
+
+For multiplayer calculus, both players fetch the room's server-generated questions at `/joinquiz/<lobbyCode>` after the host receives the room code. For `submit_quiz`, send `lobbyCode`, `username`, and numeric `answers` (either a list in question order or an object keyed by zero-based index). The server ignores client-reported scores for calculus.
 
 ## Run locally
 

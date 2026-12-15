@@ -109,6 +109,77 @@ def test_optional_frontend_serves_assets_and_client_routes(http, rooms, monkeypa
         assert http.get(route).status_code == 404
 
 
+def check_calculus_answers(quiz):
+    assert len(quiz) == 10
+    kinds = []
+    answers = []
+    for question in quiz:
+        prompt = question['question']
+        coefficient = int(re.search(r'(\d+)x', prompt)[1])
+        point = int(re.findall(r'x = (\d+)', prompt)[-1])
+        if 'derivative' in prompt:
+            kinds.append('derivative')
+
+            def polynomial(x):
+                return coefficient * x ** 2
+
+            step = 0.001
+            expected = (polynomial(point + step) - polynomial(point - step)) / (2 * step)
+        else:
+            assert 'integral' in prompt
+            kinds.append('integral')
+            slices = 100
+            width = point / slices
+            expected = sum(coefficient * (index + 0.5) * width ** 2 for index in range(slices))
+        assert question['rightAnswer'] == pytest.approx(expected)
+        choices = question['answerChoices']
+        assert len(choices) == len(set(choices)) == 4
+        answers.append(next(choice for choice in choices if choice == pytest.approx(expected)))
+    assert kinds.count('derivative') == kinds.count('integral') == 5
+    return answers
+
+
+def test_calculus_quiz_http(http):
+    response = http.get('/quiz/calculus')
+    assert response.status_code == 200
+    check_calculus_answers([json.loads(raw) for raw in response.json])
+
+
+def test_multiplayer_calculus_grades_against_server_quiz(http, rooms, sockets):
+    host, guest = sockets(), sockets()
+    host.emit('create_room', {'username': 'host', 'operation': 'calculus'})
+    message, = host.get_received()
+    lobby = message['args'].split()[1]
+    quiz = http.get(f'/joinquiz/{lobby}').json
+    correct = check_calculus_answers(quiz)
+    host.emit('quiz_start', {'msg': lobby, 'quiz': [{'question': 'Fake', 'rightAnswer': 1}]})
+    assert http.get(f'/joinquiz/{lobby}').json == quiz
+    guest.emit('existing_room', {'username': 'guest', 'lobbyCode': lobby})
+    host.get_received()
+    guest.get_received()
+
+    host_data = {'lobbyCode': lobby, 'username': 'host', 'score': 10}
+    for invalid in (host_data, {**host_data, 'answers': [True] * 10},
+                    {**host_data, 'answers': [12345] * 10}):
+        host.emit('submit_quiz', invalid)
+        assert http.get(f'/users/{lobby}').json[0]['quizSubmitted'] == 'false'
+
+    host.emit('submit_quiz', {
+        **host_data, 'score': 0,
+        'answers': {str(index): answer for index, answer in enumerate(correct)},
+    })
+    assert not host.get_received()
+    wrong = [next(choice for choice in question['answerChoices'] if choice != answer)
+             for question, answer in zip(quiz, correct)]
+    guest.emit('submit_quiz', {
+        'lobbyCode': lobby, 'username': 'guest', 'score': 10, 'answers': wrong,
+    })
+    for client in (host, guest):
+        result, = client.get_received()
+        assert result['name'] == 'all_submit'
+        assert result['args'] == ['host:10,guest:0']
+
+
 def test_multiplayer_quiz_from_room_creation_to_results(http, rooms, sockets):
     host, guest, outsider = sockets(), sockets(), sockets()
     host.emit('create_room', {'username': 'host', 'operation': 'division'})

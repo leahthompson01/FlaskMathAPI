@@ -23,7 +23,7 @@ CORS(app, origins=allowed_origins)
 mongo = PyMongo(app)
 socketio = SocketIO(app, async_mode='threading', cors_allowed_origins=allowed_origins)
 
-OPERATIONS = {'addition', 'subtraction', 'multiplication', 'division'}
+OPERATIONS = {'addition', 'subtraction', 'multiplication', 'division', 'calculus'}
 
 
 class Question:
@@ -70,6 +70,32 @@ class AnswerChoices:
         self.answerChoice4 = rightAnswer + third
 
 
+def calculus_quiz():
+    questions = []
+    for coefficient in random.sample(range(2, 10), 5):
+        point = random.randint(2, 5)
+        for prompt, answer in (
+            (f'What is the derivative of {coefficient}x² at x = {point}?', 2 * coefficient * point),
+            (f'What is the integral of {coefficient}x from x = 0 to x = {point}?',
+             coefficient * point ** 2 / 2),
+        ):
+            choices = list(vars(AnswerChoices(answer)).values())
+            random.shuffle(choices)
+            questions.append({'question': prompt, 'rightAnswer': answer, 'answerChoices': choices})
+    return questions
+
+
+def grade_calculus(quiz, answers):
+    if isinstance(answers, dict) and set(answers) == {str(index) for index in range(len(quiz))}:
+        answers = [answers[str(index)] for index in range(len(quiz))]
+    if not isinstance(answers, list) or len(answers) != len(quiz):
+        return None
+    if any(type(answer) not in (int, float) or answer not in question['answerChoices']
+           for question, answer in zip(quiz, answers)):
+        return None
+    return sum(answer == question['rightAnswer'] for question, answer in zip(quiz, answers))
+
+
 @app.route("/")
 def rootRoute():
     if app.config['FRONTEND_DIST']:
@@ -98,6 +124,8 @@ def serve_frontend(path=''):
 def createQuiz(operation):
     if operation not in OPERATIONS:
         abort(404)
+    if operation == 'calculus':
+        return [json.dumps(question) for question in calculus_quiz()]
     allQuestions = []
     for _ in range(10):
         randomNum1 = random.randint(-25, 25)
@@ -127,9 +155,12 @@ def allusers(lobbyCode):
 def create_room(data):
     user = data['username']
     operation = data['operation']
+    if operation not in OPERATIONS:
+        return
     room = f'{secrets.token_hex(3)}-{secrets.token_hex(3)}'
     mongo.db.Rooms.insert_one({
-        'roomId': room, 'operation': operation, 'quiz': {},
+        'roomId': room, 'operation': operation,
+        'quiz': calculus_quiz() if operation == 'calculus' else {},
         'users': [{'username': user, 'quizSubmitted': 'false'}],
     })
     join_room(room)
@@ -143,7 +174,9 @@ def quiz_start(data):
     if not quiz or not quiz[0].get('question'):
         emit('blank_quiz')
         return
-    mongo.db.Rooms.update_one({'roomId': roomId}, {'$set': {'quiz': quiz}})
+    mongo.db.Rooms.update_one(
+        {'roomId': roomId, 'operation': {'$ne': 'calculus'}}, {'$set': {'quiz': quiz}},
+    )
 
 
 @socketio.on('existing_room')
@@ -177,10 +210,19 @@ def on_leave(data):
 @socketio.on('submit_quiz')
 def submit_quiz(data):
     lobby = data['lobbyCode']
+    room = mongo.db.Rooms.find_one({'roomId': lobby})
+    if room is None:
+        return
+    if room['operation'] == 'calculus':
+        score = grade_calculus(room['quiz'], data.get('answers'))
+        if score is None:
+            return
+    else:
+        score = data['score']
     updated = mongo.db.Rooms.update_one(
         {'roomId': lobby, 'users': {'$elemMatch': {
             'username': data['username'], 'quizSubmitted': 'false'}}},
-        {'$set': {'users.$.quizSubmitted': 'true', 'users.$.score': data['score']}},
+        {'$set': {'users.$.quizSubmitted': 'true', 'users.$.score': score}},
     )
     if not updated.modified_count:
         return
