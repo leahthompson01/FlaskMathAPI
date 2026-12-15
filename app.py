@@ -1,120 +1,71 @@
-from flask import Flask, jsonify, render_template, request
-from flask_socketio import SocketIO, join_room, leave_room, emit, send
-import eventlet
-import random
 import json
-import flask
-from random_word import Wordnik
+import os
+import random
+import secrets
+
+from dotenv import load_dotenv
+from flask import Flask, abort
 from flask_cors import CORS
 from flask_pymongo import PyMongo
-from dotenv import dotenv_values
-import certifi
-ca = certifi.where()
-print(ca)
+from flask_socketio import SocketIO, emit, join_room, leave_room, send
 
-config = dotenv_values(".env")
-print(config)
-# this instance is our WSGI app
-app = flask.Flask("__name__")
-app.config['MONGO_URI'] = config['DB_CONNECTION']
-CORS(app)
-mongo = PyMongo(app, tlsCAFile=ca)
+load_dotenv()
+app = Flask(__name__)
+app.config['MONGO_URI'] = (
+    os.environ.get('MONGO_URI') or os.environ.get('DB_CONNECTION')
+    or 'mongodb://127.0.0.1:27017/flaskmath'
+)
+origins = os.environ.get('CORS_ALLOWED_ORIGINS', '*')
+allowed_origins = '*' if origins == '*' else [origin.strip() for origin in origins.split(',')]
+CORS(app, origins=allowed_origins)
+mongo = PyMongo(app)
+socketio = SocketIO(app, async_mode='threading', cors_allowed_origins=allowed_origins)
 
-# wrapping our flask app in SocketIO
-socketio = SocketIO(app, async_mode='eventlet',
-                    logger=True, cors_allowed_origins='*')
-# make sure to use @ decorator in front
-# of routes
+OPERATIONS = {'addition', 'subtraction', 'multiplication', 'division'}
 
 
 class Question:
-
     def __init__(self, operator, num1, num2):
-        if (operator == 'addition'):
+        if operator == 'addition':
             self.rightAnswer = num1 + num2
-            self.operand = "+"
-        if (operator == 'subtraction'):
+            self.operand = '+'
+        elif operator == 'subtraction':
             self.rightAnswer = num1 - num2
-            self.operand = "-"
-        if (operator == 'multiplication'):
+            self.operand = '-'
+        elif operator == 'multiplication':
             self.rightAnswer = num1 * num2
-            print(self.rightAnswer)
-            self.operand = "•"
-        if (operator == 'division'):
-            num2 = makeNum2Pos(num2)
+            self.operand = '•'
+        elif operator == 'division':
+            num2 = nonzero_divisor(num2)
             num1 = find_evenly_divisible(num1, num2)
-            self.rightAnswer = round(num1/num2)
-            self.operand = "÷"
-        self.question = 'What is the result ' + \
-            ' of ' + str(num1) + ' ' + self.operand + ' ' + str(num2) + '?'
-        self.answerChoices = AnswerChoices(self.rightAnswer, operator)
+            self.rightAnswer = num1 // num2
+            self.operand = '÷'
+        self.question = f'What is the result  of {num1} {self.operand} {num2}?'
+        self.answerChoices = AnswerChoices(self.rightAnswer)
 
     def toJSON(self):
-        return json.dumps(self, default=lambda o: o.__dict__,
-                          sort_keys=True, indent=4)
-# if num2 is 0, this function will return a non zero value
-# necessary because we cannot divide by 0 (undefined)
+        return json.dumps(self, default=lambda o: o.__dict__, sort_keys=True, indent=4)
 
 
-def makeNum2Pos(num2):
-    while (num2 == 0):
+def nonzero_divisor(num2):
+    while num2 == 0:
         num2 = random.randrange(-25, 25)
     return num2
 
 
 def find_evenly_divisible(num1, num2):
-
-    if (num1 % num2 != 0):
+    if num1 % num2 != 0:
         num1 = num2 * random.randint(1, 25)
     return num1
 
-# gets rid of repeat answer choices
-
-
-def makeSureNotEqual(randnum1, randnum2, randnum3, rightAnswer):
-    # for cases where at least one of the random numbers == rightAnswer
-    # but are not equal to each othder
-    while (randnum1 == rightAnswer or randnum2 == rightAnswer or randnum3 == rightAnswer):
-        randnum1 = random.randrange(rightAnswer-15, rightAnswer+15)
-        randnum2 = random.randrange(rightAnswer-15, rightAnswer+15)
-        randnum3 = random.randrange(rightAnswer-15, rightAnswer+15)
-
-    # if at least one set of randomnumbers are equal
-    while (randnum1 == randnum2 or randnum2 == randnum3 or randnum1 == randnum3):
-        randnum1 = random.randrange(rightAnswer-15, rightAnswer+15)
-        randnum2 = random.randrange(rightAnswer-15, rightAnswer+15)
-        randnum3 = random.randrange(rightAnswer-15, rightAnswer+15)
-        # checks to see if any of the new numbers are equal to the right answer
-        while (randnum1 == rightAnswer):
-            randnum1 = random.randrange(rightAnswer-15, rightAnswer+15)
-
-        while (randnum2 == rightAnswer):
-            randnum2 = random.randrange(rightAnswer-15, rightAnswer+15)
-        while (randnum3 == rightAnswer):
-            randnum3 = random.randrange(rightAnswer-15, rightAnswer+15)
-
-    listRandNums = [randnum1, randnum2, randnum3]
-    return listRandNums
-
 
 class AnswerChoices:
-    def __init__(self, rightAnswer, operator):
-
-        random1 = random.randrange(rightAnswer-15, rightAnswer+15)
-        random2 = random.randrange(rightAnswer-15, rightAnswer+15)
-        random3 = random.randrange(rightAnswer-15, rightAnswer+15)
-        answerChoices = makeSureNotEqual(
-            random1, random2, random3, rightAnswer)
-        self.answerChoice1 = answerChoices[0]
-        self.answerChoice2 = answerChoices[1]
+    def __init__(self, rightAnswer):
+        first, second, third = random.sample([*range(-15, 0), *range(1, 15)], 3)
+        self.answerChoice1 = rightAnswer + first
+        self.answerChoice2 = rightAnswer + second
         self.answerChoice3 = rightAnswer
-        self.answerChoice4 = answerChoices[2]
-
-    def toJSON(self):
-        return json.dumps(self, default=lambda o: o.__dict__,
-                          sort_keys=True, indent=4)
-
-        # need to have some negative answer choices
+        self.answerChoice4 = rightAnswer + third
 
 
 @app.route("/")
@@ -123,11 +74,11 @@ def rootRoute():
 
 
 @app.route("/quiz/<operation>")
-async def createQuiz(operation):
-    if operation == None:
-        operation = 'addition'
+def createQuiz(operation):
+    if operation not in OPERATIONS:
+        abort(404)
     allQuestions = []
-    for x in range(0, 10):
+    for _ in range(10):
         randomNum1 = random.randint(-25, 25)
         randomNum2 = random.randint(-25, 25)
         indivQuestion = Question(operation, randomNum1, randomNum2).toJSON()
@@ -138,97 +89,86 @@ async def createQuiz(operation):
 @app.route("/joinquiz/<lobbycode>")
 def joinQuiz(lobbycode):
     roomData = mongo.db.Rooms.find_one({'roomId': lobbycode})
-    # quiz = roomData['quiz']
+    if roomData is None:
+        abort(404)
     return roomData['quiz']
 
 
 @app.route("/users/<lobbyCode>")
 def allusers(lobbyCode):
-    roomData = roomData = mongo.db.Rooms.find_one({'roomId': lobbyCode})
-    users = roomData['users']
-    return users
-
-
-@socketio.on('connect')
-def connect():
-    print('HI you have connected with sid ' + str(request.sid))
-
-# print(type(mongo))
+    roomData = mongo.db.Rooms.find_one({'roomId': lobbyCode})
+    if roomData is None:
+        abort(404)
+    return roomData['users']
 
 
 @socketio.on('create_room')
 def create_room(data):
-    # print(data)
-    wordnik = Wordnik()
-    words = wordnik.get_random_words(
-        hasDictionaryDef="true", maxLength=8, limit=2)
-    # print(words)
     user = data['username']
     operation = data['operation']
-    room = '-'.join(words)
-    # print(room)
-    # shortenedRoom = room[:6]
-    # print(shortenedRoom)
+    room = f'{secrets.token_hex(3)}-{secrets.token_hex(3)}'
+    mongo.db.Rooms.insert_one({
+        'roomId': room, 'operation': operation, 'quiz': {},
+        'users': [{'username': user, 'quizSubmitted': 'false'}],
+    })
     join_room(room)
-    send(str(user) + ' ' + str(room),  to=room)
-    mongo.db.Rooms.insert_one({'roomId': room, 'operation': operation, 'users': [
-                              {"username": user, "quizSubmitted": "false"}], 'quiz': {}})
+    send(f'{user} {room}', to=room)
 
 
 @socketio.on('quiz_start')
 def quiz_start(data):
     quiz = data['quiz']
     roomId = data['msg']
-    # print(data)
-    emit(200)
-    mongo.db.Rooms.find_one_and_update(
-        {'roomId': roomId}, {'$set': {'quiz': quiz}})
+    if not quiz or not quiz[0].get('question'):
+        emit('blank_quiz')
+        return
+    mongo.db.Rooms.update_one({'roomId': roomId}, {'$set': {'quiz': quiz}})
 
 
 @socketio.on('existing_room')
 def existing_room(data):
-    print(data)
     newUser = data['username']
     lobby = data['lobbyCode']
-    roomData = mongo.db.Rooms.find_one({'roomId': lobby})
-    users = roomData['users']
-    quiz = roomData['quiz']
-    users.append({'username': newUser, 'quizSubmitted': 'false'})
-    # print(users)
-    newList = [lobby] + users
+    updated = mongo.db.Rooms.update_one(
+        {'roomId': lobby, 'users.username': {'$ne': newUser}},
+        {'$push': {'users': {'username': newUser, 'quizSubmitted': 'false'}}},
+    )
+    if not updated.matched_count and not mongo.db.Rooms.find_one({'roomId': lobby}):
+        return
     join_room(lobby)
-    send(str(newUser) + ' has joined the room', to=lobby)
-    mongo.db.Rooms.find_one_and_update(
-        {'roomId': lobby}, {'$set': {'users': users}})
+    if updated.modified_count:
+        send(f'{newUser} has joined the room', to=lobby)
 
 
 @socketio.on('leave')
 def on_leave(data):
     username = data['username']
     room = data['room']
-    # print(str(username) + ' is leaving room ' + str(room))
     leave_room(room)
-    send(str(username) + ' has left the room.', to=room)
+    updated = mongo.db.Rooms.update_one(
+        {'roomId': room}, {'$pull': {'users': {'username': username}}},
+    )
+    if updated.modified_count:
+        mongo.db.Rooms.delete_one({'roomId': room, 'users': []})
+        send(f'{username} has left the room.', to=room)
 
 
 @socketio.on('submit_quiz')
 def submit_quiz(data):
-    print(data)
-    emit()
-
-
-@socketio.on('disconnect')
-def disconnect():
-    print('Client disconnected')
-
-
-@socketio.on_error()        # Handles the default namespace
-def error_handler(e):
-    pass
-
-
-if __name__ == '__main__':
-    # socketio.run starts up the webserver
-    socketio.run(app, port=8000)
-
-# wsgi.server(eventlet.listen("",8080))
+    lobby = data['lobbyCode']
+    updated = mongo.db.Rooms.update_one(
+        {'roomId': lobby, 'users': {'$elemMatch': {
+            'username': data['username'], 'quizSubmitted': 'false'}}},
+        {'$set': {'users.$.quizSubmitted': 'true', 'users.$.score': data['score']}},
+    )
+    if not updated.modified_count:
+        return
+    room = mongo.db.Rooms.find_one_and_update(
+        {'roomId': lobby, 'users.quizSubmitted': {'$ne': 'false'},
+         'resultsSent': {'$ne': True}},
+        {'$set': {'resultsSent': True}},
+    )
+    if room is not None:
+        users = sorted(room['users'], key=lambda user: user['score'], reverse=True)
+        scores = ','.join(f"{user['username']}:{user['score']}" for user in users)
+        emit('all_submit', scores, to=lobby)
