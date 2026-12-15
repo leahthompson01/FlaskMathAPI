@@ -93,6 +93,22 @@ def test_root_and_missing_resources(http, rooms):
         assert http.get(route).status_code == 404
 
 
+def test_optional_frontend_serves_assets_and_client_routes(http, rooms, monkeypatch, tmp_path):
+    monkeypatch.setitem(backend.app.config, 'FRONTEND_DIST', str(tmp_path))
+    (tmp_path / 'index.html').write_text('<html>MathApp</html>')
+    assets = tmp_path / 'assets'
+    assets.mkdir()
+    (assets / 'app.js').write_text('console.log("MathApp")')
+
+    for route in ('/', '/choiceScreen', '/quiz', '/MathApp/quiz'):
+        assert http.get(route).text == '<html>MathApp</html>'
+    assert http.get('/assets/app.js').text == 'console.log("MathApp")'
+    assert len(http.get('/quiz/addition').json) == 10
+    assert http.get('/socket.io/?EIO=4&transport=polling').text.startswith('0{')
+    for route in ('/assets/missing.js', '/quiz/fake', '/joinquiz/missing', '/users/missing'):
+        assert http.get(route).status_code == 404
+
+
 def test_multiplayer_quiz_from_room_creation_to_results(http, rooms, sockets):
     host, guest, outsider = sockets(), sockets(), sockets()
     host.emit('create_room', {'username': 'host', 'operation': 'division'})

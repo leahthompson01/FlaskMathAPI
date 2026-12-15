@@ -4,13 +4,15 @@ import random
 import secrets
 
 from dotenv import load_dotenv
-from flask import Flask, abort
+from flask import Flask, abort, send_from_directory
 from flask_cors import CORS
 from flask_pymongo import PyMongo
 from flask_socketio import SocketIO, emit, join_room, leave_room, send
+from werkzeug.exceptions import NotFound
 
 load_dotenv()
 app = Flask(__name__)
+app.config['FRONTEND_DIST'] = os.environ.get('FRONTEND_DIST')
 app.config['MONGO_URI'] = (
     os.environ.get('MONGO_URI') or os.environ.get('DB_CONNECTION')
     or 'mongodb://127.0.0.1:27017/flaskmath'
@@ -70,7 +72,26 @@ class AnswerChoices:
 
 @app.route("/")
 def rootRoute():
+    if app.config['FRONTEND_DIST']:
+        return serve_frontend()
     return "This API generates 10 questions for a Math quiz", 200
+
+
+@app.route('/<path:path>')
+def serve_frontend(path=''):
+    directory = app.config['FRONTEND_DIST']
+    section, _, remainder = path.partition('/')
+    if not directory or section in {'joinquiz', 'users', 'socket.io'} or (
+        section == 'quiz' and remainder
+    ):
+        abort(404)
+    if path:
+        try:
+            return send_from_directory(directory, path)
+        except NotFound:
+            if section == 'assets' or '.' in path.rsplit('/', 1)[-1]:
+                raise
+    return send_from_directory(directory, 'index.html')
 
 
 @app.route("/quiz/<operation>")
